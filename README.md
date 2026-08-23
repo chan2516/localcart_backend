@@ -42,18 +42,33 @@ Copy from repo root `.env.example`. Key variables:
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Payments (test/live) |
 | `PAYMENT_RAZORPAY_ENABLED`, `PAYMENT_DEFAULT_GATEWAY` | Gateway selection |
 
-## Deploy (standalone backend repo)
+## Deploy to EC2
 
-This folder is self-contained. Push **only `backend/`** to a separate GitHub repo for Render/Railway:
+This folder can be pushed as a standalone backend repository. The workflow at
+`.github/workflows/deploy-ec2.yml` deploys every push to `main`.
 
-1. Set **Root Directory** to `.` (repo root is the backend)
-2. **Dockerfile** path: `Dockerfile`
-3. Port: `8080`
-4. Set env vars from `.env.example`
+Prepare the EC2 server once:
+
+1. Clone this repository at `/opt/localcart/localcart_backend`.
+2. Create `/opt/localcart/localcart_backend/backend.env` with the production variables.
+3. Create the Docker network `localcart-network`.
+4. Create the `localcart-postgres` and `localcart-redis` containers on that network.
+5. Create Docker volumes `localcart-uploads` and `localcart-logs`.
+
+Configure these GitHub repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `EC2_HOST` | EC2 public DNS name or Elastic IP |
+| `EC2_USER` | `ubuntu` |
+| `EC2_SSH_KEY` | Contents of the EC2 private key |
+| `EC2_FINGERPRINT` | SSH host fingerprint, recommended |
+
+The deployment builds a commit-tagged image, keeps the previous container until
+the health check passes, and rolls back if `/actuator/health` does not become
+available. Keep `backend.env` only on the server; never commit it.
 
 Webhook URL: `https://YOUR-API-HOST/api/v1/payments/webhook`
-
-See [../docs/DEPLOYMENT_GITHUB_STUDENT_PACK.md](../docs/DEPLOYMENT_GITHUB_STUDENT_PACK.md).
 
 ## Build JAR
 

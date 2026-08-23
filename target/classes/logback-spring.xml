@@ -1,27 +1,52 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
-    
+
     <springProperty scope="context" name="application" source="spring.application.name"/>
     <property name="LOG_PATH" value="${LOG_PATH:-logs}"/>
 
-    <!-- Console Appender with JSON formatting -->
+    <!-- ================================================================ -->
+    <!-- CONSOLE APPENDERS                                                  -->
+    <!-- ================================================================ -->
+
+    <!-- Standard Console Appender (framework / root logger) -->
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
-            <customFields>{"service":"${application}","env":"${SPRING_PROFILES_ACTIVE:-dev}"}</customFields>
-            <includeMdcKeyName>trace_id</includeMdcKeyName>
-            <includeMdcKeyName>span_id</includeMdcKeyName>
-            <includeMdcKeyName>userId</includeMdcKeyName>
-            <includeMdcKeyName>vendorId</includeMdcKeyName>
-            <includeMdcKeyName>correlationId</includeMdcKeyName>
+        <encoder>
+            <pattern>${CONSOLE_LOG_PATTERN}</pattern>
+            <charset>${CONSOLE_LOG_CHARSET}</charset>
         </encoder>
     </appender>
 
-    <!-- File Appender with JSON formatting -->
+    <!-- Colored Console Appender — used by com.localcart in dev -->
+    <appender name="GREEN_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%clr(%d{yyyy-MM-dd HH:mm:ss.SSS}){faint} %clr(${LOG_LEVEL_PATTERN:-%5p}) %clr([%15.15t]){faint} %clr(%-40.40logger{39}){green} : %clr(%m){green}%n${LOG_EXCEPTION_CONVERSION_WORD:-%wEx}</pattern>
+            <charset>${CONSOLE_LOG_CHARSET}</charset>
+        </encoder>
+    </appender>
+
+    <!-- ================================================================ -->
+    <!-- FILE APPENDERS                                                     -->
+    <!-- ================================================================ -->
+
+    <!--
+        Main rolling JSON file — WARN and above only.
+        debug/info noise from business code is NOT written here;
+        you get clean, structured records worth looking at.
+    -->
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <file>${LOG_PATH}/${application}.json</file>
+        <!-- Only persist WARN, ERROR -->
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+            <level>WARN</level>
+        </filter>
         <encoder class="net.logstash.logback.encoder.LogstashEncoder">
             <customFields>{"service":"${application}","env":"${SPRING_PROFILES_ACTIVE:-dev}"}</customFields>
+            <includeMdcKeyName>correlationId</includeMdcKeyName>
+            <includeMdcKeyName>requestId</includeMdcKeyName>
+            <includeMdcKeyName>requestUri</includeMdcKeyName>
+            <includeMdcKeyName>requestMethod</includeMdcKeyName>
+            <includeMdcKeyName>clientIp</includeMdcKeyName>
             <includeMdcKeyName>trace_id</includeMdcKeyName>
             <includeMdcKeyName>span_id</includeMdcKeyName>
             <includeMdcKeyName>userId</includeMdcKeyName>
@@ -34,31 +59,117 @@
         </rollingPolicy>
     </appender>
 
-    <!-- Async Appender for better performance -->
+    <!--
+        Dedicated ERROR-only file — use this for production triage.
+        `tail -f logs/localcart-errors.json` gives you only critical failures.
+    -->
+    <appender name="ERROR_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_PATH}/${application}-errors.json</file>
+        <filter class="ch.qos.logback.classic.filter.LevelFilter">
+            <level>ERROR</level>
+            <onMatch>ACCEPT</onMatch>
+            <onMismatch>DENY</onMismatch>
+        </filter>
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <customFields>{"service":"${application}","env":"${SPRING_PROFILES_ACTIVE:-dev}"}</customFields>
+            <includeMdcKeyName>correlationId</includeMdcKeyName>
+            <includeMdcKeyName>requestId</includeMdcKeyName>
+            <includeMdcKeyName>requestUri</includeMdcKeyName>
+            <includeMdcKeyName>requestMethod</includeMdcKeyName>
+            <includeMdcKeyName>clientIp</includeMdcKeyName>
+            <includeMdcKeyName>userId</includeMdcKeyName>
+            <includeMdcKeyName>vendorId</includeMdcKeyName>
+        </encoder>
+        <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_PATH}/${application}-errors.%d{yyyy-MM-dd}.json.gz</fileNamePattern>
+            <maxHistory>90</maxHistory>
+            <totalSizeCap>500MB</totalSizeCap>
+        </rollingPolicy>
+    </appender>
+
+    <!-- ================================================================ -->
+    <!-- ASYNC WRAPPERS                                                     -->
+    <!-- ================================================================ -->
+
     <appender name="ASYNC_FILE" class="ch.qos.logback.classic.AsyncAppender">
         <appender-ref ref="FILE"/>
         <queueSize>512</queueSize>
         <discardingThreshold>0</discardingThreshold>
+        <!-- Preserve caller data so file/line numbers appear in logs -->
+        <includeCallerData>true</includeCallerData>
     </appender>
 
-    <!-- Application specific loggers -->
-    <logger name="com.localcart" level="DEBUG"/>
-    <logger name="org.springframework.web" level="INFO"/>
-    <logger name="org.springframework.security" level="INFO"/>
-    <logger name="org.hibernate.SQL" level="DEBUG"/>
-    <logger name="org.hibernate.type.descriptor.sql.BasicBinder" level="TRACE"/>
+    <appender name="ASYNC_ERROR_FILE" class="ch.qos.logback.classic.AsyncAppender">
+        <appender-ref ref="ERROR_FILE"/>
+        <queueSize>256</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <includeCallerData>true</includeCallerData>
+    </appender>
 
+    <!-- ================================================================ -->
+    <!-- LOGGER RULES                                                       -->
+    <!-- ================================================================ -->
+
+    <!--
+        Application logger — levels are driven by application-{profile}.properties.
+        - dev:  com.localcart=DEBUG  → debug visible on GREEN_CONSOLE only
+        - prod: com.localcart=INFO   → only INFO+ on console; WARN+ in file
+        additivity=false: do not bubble up to root (avoids duplicate console lines)
+    -->
+    <logger name="com.localcart" additivity="false">
+        <appender-ref ref="GREEN_CONSOLE"/>
+        <appender-ref ref="ASYNC_FILE"/>
+        <appender-ref ref="ASYNC_ERROR_FILE"/>
+    </logger>
+
+    <!-- Silence noisy third-party loggers completely -->
+
+
+    <!-- Hibernate SQL / parameter binding — never show queries in logs -->
+    <logger name="org.hibernate.SQL"                              level="OFF"/>
+    <logger name="org.hibernate.orm.jdbc.bind"                   level="OFF"/>
+    <logger name="org.hibernate.type.descriptor.sql"             level="OFF"/>
+    <logger name="org.hibernate.type.descriptor.sql.BasicBinder" level="OFF"/>
+    <logger name="org.hibernate.engine.QueryParameters"          level="OFF"/>
+    <logger name="org.hibernate.engine.query.HQLQueryPlan"       level="OFF"/>
+
+    <!-- Spring framework — only warnings and errors -->
+    <logger name="org.springframework"                           level="WARN"/>
+    <logger name="org.springframework.web"                       level="WARN"/>
+    <logger name="org.springframework.security"                  level="WARN"/>
+    <logger name="org.springframework.data"                      level="WARN"/>
+
+    <!-- Connection pool & DB driver — suppress routine chatter -->
+    <logger name="com.zaxxer.hikari"                             level="WARN"/>
+    <logger name="org.postgresql"                                level="WARN"/>
+
+    <!-- Flyway — show migration output but not debug internals -->
+    <logger name="org.flywaydb"                                  level="INFO"/>
+
+    <!-- Redis / Jedis -->
+    <logger name="redis.clients.jedis"                           level="WARN"/>
+    <logger name="io.lettuce"                                    level="WARN"/>
+
+    <!-- ================================================================ -->
+    <!-- PROFILE-SPECIFIC ROOT LOGGER                                       -->
+    <!-- ================================================================ -->
+
+    <!-- Development: INFO to console + WARN+ to files -->
     <springProfile name="dev">
         <root level="INFO">
             <appender-ref ref="CONSOLE"/>
             <appender-ref ref="ASYNC_FILE"/>
+            <appender-ref ref="ASYNC_ERROR_FILE"/>
         </root>
     </springProfile>
 
+    <!-- Production: INFO to console + WARN+ to files -->
     <springProfile name="prod">
         <root level="INFO">
             <appender-ref ref="CONSOLE"/>
             <appender-ref ref="ASYNC_FILE"/>
+            <appender-ref ref="ASYNC_ERROR_FILE"/>
         </root>
     </springProfile>
+
 </configuration>

@@ -1,0 +1,47 @@
+# Maven build output
+target/
+*.class
+*.jar
+*.war
+*.ear
+
+# Local environment and deployment secrets
+.env
+.env.*
+!.env.example
+backend.env
+*.pem
+*.key
+*.crt
+
+# Runtime logs
+logs/*
+!logs/.gitkeep
+*.log
+*.log.*
+
+# Runtime uploads
+uploads/*
+!uploads/.gitkeep
+
+# IDE and editor files
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+.classpath
+.project
+.settings/
+
+# OS and temporary files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+*.tmp
+
+# Docker local overrides
+docker-compose.override.yml

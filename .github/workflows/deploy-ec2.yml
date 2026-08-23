@@ -1,0 +1,87 @@
+name: Deploy backend to EC2
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: backend-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Deploy to EC2 over SSH
+        uses: appleboy/ssh-action@v1.2.2
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          fingerprint: ${{ secrets.EC2_FINGERPRINT }}
+          command_timeout: 20m
+          script_stop: true
+          envs: DEPLOY_SHA
+          script: |
+            set -eu
+
+            APP_DIR=/opt/localcart/localcart_backend
+            IMAGE=localcart-backend:${DEPLOY_SHA}
+            CONTAINER=localcart-backend
+            PREVIOUS=localcart-backend-previous
+
+            cd "$APP_DIR"
+            git fetch origin main
+            git reset --hard origin/main
+
+            # Docker builds the JAR from source; the checked-in target directory
+            # is not needed on the server and can be recreated on the next pull.
+            rm -rf target
+
+            docker build --pull --tag "$IMAGE" .
+
+            docker rm -f "$PREVIOUS" >/dev/null 2>&1 || true
+            if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+              docker rename "$CONTAINER" "$PREVIOUS"
+            fi
+
+            docker run --detach \
+              --name "$CONTAINER" \
+              --network localcart-network \
+              --publish 8080:8080 \
+              --env-file backend.env \
+              --volume localcart-uploads:/app/uploads \
+              --volume localcart-logs:/app/logs \
+              --restart unless-stopped \
+              "$IMAGE"
+
+            healthy=false
+            for attempt in $(seq 1 30); do
+              if curl --fail --silent --show-error http://127.0.0.1:8080/actuator/health >/dev/null; then
+                healthy=true
+                break
+              fi
+              sleep 10
+            done
+
+            if [ "$healthy" != true ]; then
+              docker logs --tail 120 "$CONTAINER" || true
+              docker rm -f "$CONTAINER" || true
+              if docker container inspect "$PREVIOUS" >/dev/null 2>&1; then
+                docker rename "$PREVIOUS" "$CONTAINER"
+                docker start "$CONTAINER"
+              fi
+              exit 1
+            fi
+
+            docker rm -f "$PREVIOUS" >/dev/null 2>&1 || true
+            docker image prune --force --filter "until=168h"
+            docker builder prune --force --filter "until=168h"

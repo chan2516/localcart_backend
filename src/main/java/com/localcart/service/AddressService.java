@@ -96,11 +96,11 @@ public class AddressService {
                 .country(request.getCountry())
                 .zipCode(request.getZipCode())
                 .type(AddressType.valueOf(request.getAddressType()))
-                .isDefault(request.getIsDefault())
+                .isDefault(Boolean.TRUE.equals(request.getIsDefault()))
                 .build();
         
         // If this is set as default, unset other defaults
-        if (request.getIsDefault()) {
+        if (Boolean.TRUE.equals(request.getIsDefault())) {
             unsetDefaultAddresses(userId);
         }
         
@@ -130,7 +130,7 @@ public class AddressService {
         address.setType(AddressType.valueOf(request.getAddressType()));
         
         // If this is set as default, unset other defaults
-        if (request.getIsDefault() && !address.getIsDefault()) {
+        if (Boolean.TRUE.equals(request.getIsDefault()) && !Boolean.TRUE.equals(address.getIsDefault())) {
             unsetDefaultAddresses(userId);
             address.setIsDefault(true);
         }
