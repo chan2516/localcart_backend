@@ -55,6 +55,10 @@ Prepare the EC2 server once:
 4. Create the `localcart-postgres` and `localcart-redis` containers on that network.
 5. Create Docker volumes `localcart-uploads` and `localcart-logs`.
 
+Use `.env.example` as the starting point, but keep the completed `backend.env`
+only on EC2. Set `APP_CORS_ALLOWED_ORIGINS` to the exact Amplify origin and set
+`LOCAL_PUBLIC_BASE_URL` to the final HTTPS API domain.
+
 Configure these GitHub repository secrets:
 
 | Secret | Value |
@@ -69,6 +73,27 @@ the health check passes, and rolls back if `/actuator/health` does not become
 available. Keep `backend.env` only on the server; never commit it.
 
 Webhook URL: `https://YOUR-API-HOST/api/v1/payments/webhook`
+
+### Verify the API from your desktop
+
+For a temporary connectivity test, allow inbound TCP `8080` in the EC2 security
+group from your desktop IP only, then run:
+
+```powershell
+curl.exe -i http://ec2-3-110-194-36.ap-south-1.compute.amazonaws.com:8080/actuator/health
+```
+
+Expected response:
+
+```text
+HTTP/1.1 200
+{"status":"UP"}
+```
+
+This HTTP URL is only a connectivity test. An HTTPS Amplify site should use a
+final HTTPS API domain behind an AWS load balancer. After that is configured,
+set `NEXT_PUBLIC_API_URL` in Amplify to
+`https://YOUR-API-DOMAIN/api/v1` and redeploy the frontend.
 
 ## Build JAR
 
